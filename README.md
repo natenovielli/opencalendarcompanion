@@ -34,12 +34,12 @@ Each app checks GitHub for a new version a few seconds after it starts, and asks
 - **Week strip** with dots on busy days, a month picker, and Today, plus keyboard navigation (arrow keys, `t` for today, `Esc`).
 - **Join** buttons for Teams, Zoom, Webex, Google Meet, and other online-meeting links.
 - **Search** across subject, location, organizer, and body preview.
-- **Click an event** to open it. Under **More → Open events in**, choose Outlook on the web in your default browser (the default), Outlook, or Teams when its desktop link handler is available. **Outlook** uses Windows' **Apps for websites** settings; if prompted, choose new Outlook.
+- **Click an event** to open it. Under **More → Open events in**, choose Outlook on the web in your default browser (the default), Outlook, or Teams when its desktop link handler is available. **New event** opens in the same place. **Outlook** uses Windows' **Apps for websites** settings; if prompted, choose new Outlook.
 - **Right-click an event** to join it, copy the meeting link, open it in your chosen app, or email the organizer.
 - Follows the Windows light or dark theme. Options to start with Windows (quietly, in the background) and to switch accounts.
 - Closing its taskbar window, or **Exit** from the tray menu, quits the app.
 
-Read-only by design. Creating a new event opens Outlook on the web.
+Read-only by design. Creating or editing events opens your chosen app.
 
 ## People features
 

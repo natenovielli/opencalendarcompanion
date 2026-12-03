@@ -34,7 +34,7 @@ static class Program
                             popup.Post(new { type = "error", id, message = ex.Message });
                         }
                         break;
-                    case "newEvent": PopupForm.OpenUrl("https://outlook.office.com/calendar/deeplink/compose"); break;
+                    case "newEvent": OpenNewEvent(popup, PopupForm.Str(m, "destination")); break;
                     case "getEventDestinations":
                         popup.Post(new { type = "eventDestinations", teamsAvailable = IsTeamsAvailable() });
                         break;
@@ -49,6 +49,23 @@ static class Program
                 }
             };
         });
+    }
+
+    static void OpenNewEvent(PopupForm popup, string destination)
+    {
+        const string outlookCompose = "https://outlook.office.com/calendar/deeplink/compose";
+        switch (destination)
+        {
+            case "web":
+                if (!OpenInBrowser(outlookCompose))
+                    popup.Post(new { type = "openError", message = "Could not open Outlook in your default browser." });
+                break;
+            case "teams":
+                if (!LaunchTeams("msteams://teams.microsoft.com/l/meeting/new"))
+                    popup.Post(new { type = "openError", message = "Could not open Teams. Check that the Teams desktop app is installed." });
+                break;
+            default: PopupForm.OpenUrl(outlookCompose); break;
+        }
     }
 
     static bool OpenInBrowser(string url)
@@ -82,9 +99,12 @@ static class Program
         return key != null;
     }
 
-    static bool OpenInTeams(string url)
+    static bool OpenInTeams(string url) =>
+        url.StartsWith(OutlookRestSource.TeamsMeetingUrl, StringComparison.Ordinal) && LaunchTeams(url);
+
+    static bool LaunchTeams(string url)
     {
-        if (!url.StartsWith(OutlookRestSource.TeamsMeetingUrl, StringComparison.Ordinal) || !IsTeamsAvailable())
+        if (!IsTeamsAvailable())
             return false;
 
         try { Process.Start(new ProcessStartInfo(url) { UseShellExecute = true }); return true; }

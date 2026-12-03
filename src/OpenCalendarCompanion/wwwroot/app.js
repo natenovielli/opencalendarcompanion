@@ -517,7 +517,7 @@ function eventMenu(e, ev) {
 $("today").onclick = () => { $("search").value = ""; state.query = ""; select(new Date()); };
 $("prevWeek").onclick = () => select(addDays(state.selected, -7));
 $("nextWeek").onclick = () => select(addDays(state.selected, 7));
-$("newEvent").onclick = () => send({ type: "newEvent" });
+$("newEvent").onclick = () => send({ type: "newEvent", destination: activeDestination().key });
 $("dateHeading").onclick = () => {
   const el = $("monthPicker"), open = el.hidden;
   if (open) { pickerMonth = new Date(state.selected.getFullYear(), state.selected.getMonth(), 1); renderPicker(); }
