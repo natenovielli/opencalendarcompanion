@@ -25,6 +25,10 @@ if (host) {
       if (!p) return;
       pending.delete(m.id);
       m.type === "data" ? p.resolve(m) : p.reject(new Error(m.message));
+    } else if (m.type === "openError") {
+      toast(m.message);
+    } else if (m.type === "eventDestinations") {
+      teamsAvailable = m.teamsAvailable === true;
     } else if (m.type === "refresh") {
       refresh(true);
     } else if (m.type === "shown") {
@@ -105,6 +109,15 @@ function icon(name, cls) {
 
 // ---------- state ----------
 const $ = (id) => document.getElementById(id);
+const eventDestinations = [
+  { key: "web", label: "Outlook on the web", link: "webLink", action: "openInBrowser" },
+  { key: "outlook", label: "Outlook", link: "outlookAppLink", action: "open" },
+  { key: "teams", label: "Teams", link: "teamsLink", action: "openInTeams" },
+];
+let teamsAvailable = false;
+let savedDestination = localStorage.getItem("eventDestination");
+const availableDestinations = () => eventDestinations.filter(({ key }) => key !== "teams" || teamsAvailable);
+const activeDestination = () => availableDestinations().find(({ key }) => key === savedDestination) ?? eventDestinations[0];
 const state = {
   selected: startOfDay(new Date()),
   view: localStorage.getItem("view") === "agenda" ? "agenda" : "day",
@@ -453,7 +466,12 @@ function renderPicker() {
 
 // ---------- actions ----------
 function join(ev) { send({ type: "join", url: ev.joinUrl }); }
-function openEvent(ev) { if (ev.webLink) send({ type: "open", url: ev.webLink }); }
+function openEvent(ev) {
+  const eventDestination = activeDestination();
+  const url = ev[eventDestination.link];
+  if (url) send({ type: eventDestination.action, url });
+  else toast(`This event can't be opened in ${eventDestination.label}`);
+}
 
 function toast(text) {
   const el = $("toast");
@@ -465,8 +483,17 @@ function toast(text) {
 
 function showMenu(x, y, items) {
   const el = $("menu");
-  el.replaceChildren(...items.filter(Boolean).map((it) => it === "-" ? h("hr") :
-    h("button", { role: "menuitem", onclick: () => { hideMenu(); it[1](); } }, it[0])));
+  function renderItem(item) {
+    if (item === "-") return h("hr");
+    if (!Array.isArray(item)) return h("div", { role: "group", "aria-label": item.label },
+      h("div", { class: "menu-heading", "aria-hidden": "true" }, item.label), item.choices.map(renderItem));
+    const [label, action, checked] = item;
+    return h("button", { role: checked === undefined ? "menuitem" : "menuitemradio",
+      "aria-checked": checked === undefined ? null : String(checked),
+      onclick: () => { hideMenu(); action(); } },
+      checked === undefined ? null : h("span", { class: "menu-check", "aria-hidden": "true" }, checked ? "\u2713" : ""), label);
+  }
+  el.replaceChildren(...items.filter(Boolean).map(renderItem));
   el.hidden = false;
   const r = el.getBoundingClientRect();
   el.style.left = Math.max(4, Math.min(x, innerWidth - r.width - 4)) + "px";
@@ -477,10 +504,11 @@ function hideMenu() { $("menu").hidden = true; }
 
 function eventMenu(e, ev) {
   e.preventDefault();
+  const eventDestination = activeDestination();
   showMenu(e.clientX, e.clientY, [
     ev.joinUrl && ["Join", () => join(ev)],
     ev.joinUrl && ["Copy meeting link", () => { send({ type: "copy", text: ev.joinUrl }); toast("Join link copied"); }],
-    ev.webLink && ["Open in Outlook", () => openEvent(ev)],
+    ev[eventDestination.link] && [`Open in ${eventDestination.label}`, () => openEvent(ev)],
     ev.organizerEmail && !ev.isOrganizer && ["Email organizer", () => send({ type: "mail", to: ev.organizerEmail, subject: ev.subject })],
   ]);
 }
@@ -503,9 +531,15 @@ $("viewBtn").onclick = (e) => {
 };
 $("more").onclick = (e) => {
   const r = e.currentTarget.getBoundingClientRect();
+  const current = activeDestination();
   showMenu(r.right - 220, r.bottom + 4, [
     ["Refresh", () => refresh(true)],
-    ["Open Outlook on the web", () => send({ type: "open", url: "https://outlook.office.com/calendar/" })],
+    ["Open Outlook on the web", () => send({ type: "openInBrowser", url: "https://outlook.office.com/calendar/" })],
+    "-",
+    { label: "Open events in", choices: availableDestinations().map(({ key, label }) => [label, () => {
+      localStorage.setItem("eventDestination", key);
+      savedDestination = key;
+    }, current.key === key]) },
     "-",
     ["About Open Calendar Companion", () => send({ type: "open", url: "https://github.com/shanselman/opencalendarcompanion" })],
   ]);
@@ -538,6 +572,7 @@ setInterval(() => { if (!state.query) render(); }, 60000);
 setInterval(() => ensure(true), 5 * 60000);
 
 render(true);
+send({ type: "getEventDestinations" });
 ensure();
 
 // ---------- demo data (used when opened outside the app, e.g. for screenshots) ----------

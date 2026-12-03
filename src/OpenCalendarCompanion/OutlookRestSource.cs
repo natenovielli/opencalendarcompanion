@@ -3,6 +3,7 @@ using System.Net.Http.Headers;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
+using System.Web;
 using Companion;
 
 namespace OpenCalendarCompanion;
@@ -10,7 +11,8 @@ namespace OpenCalendarCompanion;
 public sealed record CalendarEvent(
     string Id, string Subject, string Start, string End, bool IsAllDay, bool IsCancelled,
     string ShowAs, string Response, string? Location, string? Organizer, string? OrganizerEmail,
-    bool IsOrganizer, bool IsRecurring, string? Category, string? JoinUrl, string? WebLink, string? Preview);
+    bool IsOrganizer, bool IsRecurring, string? Category, string? JoinUrl, string? WebLink,
+    string? OutlookAppLink, string? TeamsLink, string? Preview);
 
 public sealed record CalendarData(IReadOnlyList<CalendarEvent> Events, IReadOnlyDictionary<string, string> Categories);
 
@@ -78,8 +80,10 @@ sealed partial class OutlookRestSource(ITokenProvider tokens, HttpClient? client
         var location = S("Location", "DisplayName");
         var join = S("OnlineMeeting", "JoinUrl") ?? S("OnlineMeetingUrl") ?? FindJoinUrl(location) ?? FindJoinUrl(preview);
         var cats = e["Categories"]?.AsArray();
+        var id = S("Id");
+        var webLink = S("WebLink");
         return new CalendarEvent(
-            Id: S("Id") ?? Guid.NewGuid().ToString(),
+            Id: id ?? Guid.NewGuid().ToString(),
             Subject: S("Subject") ?? "(No title)",
             Start: Trim(S("Start", "DateTime")),
             End: Trim(S("End", "DateTime")),
@@ -94,9 +98,26 @@ sealed partial class OutlookRestSource(ITokenProvider tokens, HttpClient? client
             IsRecurring: S("Type") is "Occurrence" or "Exception" || S("SeriesMasterId") != null,
             Category: cats is { Count: > 0 } ? (string?)cats[0] : null,
             JoinUrl: join,
-            WebLink: S("WebLink"),
+            WebLink: webLink,
+            OutlookAppLink: GetOutlookAppLink(webLink),
+            TeamsLink: GetTeamsLink(id),
             Preview: preview);
     }
+
+    internal static string? GetOutlookAppLink(string? webLink)
+    {
+        if (!Uri.TryCreate(webLink, UriKind.Absolute, out var url) || url.Scheme != Uri.UriSchemeHttps ||
+            HttpUtility.ParseQueryString(url.Query).GetValues("itemid") is not [var itemId] ||
+            string.IsNullOrWhiteSpace(itemId) || itemId is "." or "..")
+            return null;
+
+        return $"https://outlook.office.com/calendar/applink/item/{Uri.EscapeDataString(itemId)}";
+    }
+
+    internal const string TeamsMeetingUrl = "msteams://teams.microsoft.com/l/meeting/details?eventId=";
+
+    internal static string? GetTeamsLink(string? id) => string.IsNullOrWhiteSpace(id) ? null :
+        TeamsMeetingUrl + id.Replace('/', '-').Replace('+', '_');
 
     // "2026-05-04T09:00:00.0000000" -> "2026-05-04T09:00:00" (local time, which JavaScript parses as local).
     static string Trim(string? dt) => dt is { Length: >= 19 } ? dt[..19] : dt ?? "";

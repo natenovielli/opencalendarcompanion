@@ -1,5 +1,10 @@
+using System.ComponentModel;
+using System.Diagnostics;
 using System.Reflection;
+using System.Runtime.InteropServices;
+using System.Text;
 using Companion;
+using Microsoft.Win32;
 
 namespace OpenCalendarCompanion;
 
@@ -30,8 +35,62 @@ static class Program
                         }
                         break;
                     case "newEvent": PopupForm.OpenUrl("https://outlook.office.com/calendar/deeplink/compose"); break;
+                    case "getEventDestinations":
+                        popup.Post(new { type = "eventDestinations", teamsAvailable = IsTeamsAvailable() });
+                        break;
+                    case "openInTeams":
+                        if (!OpenInTeams(PopupForm.Str(m, "url")))
+                            popup.Post(new { type = "openError", message = "Could not open this event in Teams. Check that the Teams desktop app is installed." });
+                        break;
+                    case "openInBrowser":
+                        if (!OpenInBrowser(PopupForm.Str(m, "url")))
+                            popup.Post(new { type = "openError", message = "Could not open Outlook in your default browser." });
+                        break;
                 }
             };
         });
     }
+
+    static bool OpenInBrowser(string url)
+    {
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) || uri.Scheme != Uri.UriSchemeHttps)
+            return false;
+
+        // Start the browser itself so apps registered for Outlook's website (Apps for websites) can't claim the link.
+        if (DefaultBrowser() is not { } browser)
+        {
+            PopupForm.OpenUrl(url);
+            return true;
+        }
+
+        try { Process.Start(new ProcessStartInfo(browser) { ArgumentList = { url } }); return true; }
+        catch (Win32Exception) { return false; }
+    }
+
+    static string? DefaultBrowser()
+    {
+        const int IsProtocol = 0x1000, Executable = 2;
+        var length = 1024u;
+        var path = new StringBuilder((int)length);
+        return AssocQueryString(IsProtocol, Executable, "https", "open", path, ref length) == 0 && File.Exists(path.ToString())
+            ? path.ToString() : null;
+    }
+
+    static bool IsTeamsAvailable()
+    {
+        using var key = Registry.ClassesRoot.OpenSubKey("msteams");
+        return key != null;
+    }
+
+    static bool OpenInTeams(string url)
+    {
+        if (!url.StartsWith(OutlookRestSource.TeamsMeetingUrl, StringComparison.Ordinal) || !IsTeamsAvailable())
+            return false;
+
+        try { Process.Start(new ProcessStartInfo(url) { UseShellExecute = true }); return true; }
+        catch (Win32Exception) { return false; }
+    }
+
+    [DllImport("shlwapi.dll", CharSet = CharSet.Unicode)]
+    static extern int AssocQueryString(int flags, int str, string assoc, string? extra, StringBuilder output, ref uint length);
 }

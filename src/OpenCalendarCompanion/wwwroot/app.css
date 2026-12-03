@@ -178,3 +178,6 @@ main { position: relative; flex: 1; min-height: 0; display: flex; flex-direction
 .menu button { display: block; width: 100%; text-align: left; padding: 7px 12px; border-radius: 4px; }
 .menu button:hover, .menu button:focus { background: var(--surface-hover); outline: none; }
 .menu hr { border: 0; border-top: 1px solid var(--border); margin: 4px 0; }
+.menu-heading { padding: 6px 12px 3px; color: var(--text-2); font-size: 12px; font-weight: 600; }
+.menu button[role="menuitemradio"] { display: flex; align-items: center; gap: 8px; }
+.menu-check { width: 14px; flex: none; color: var(--brand); text-align: center; }
