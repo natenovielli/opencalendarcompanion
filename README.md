@@ -31,15 +31,19 @@ Each app checks GitHub for a new version a few seconds after it starts, and asks
 - **Pin it to the taskbar.** Clicking its taskbar button opens the calendar right above that button; click again (or click away) to tuck it away. The tray icon and **Ctrl+Alt+C** work too, reopening on the last monitor used.
 - **Day view**: a color-coded timeline that uses your Outlook category colors. It shows a now line, overlapping meetings side by side, and tentative meetings hatched.
 - **Agenda view**: an upcoming list grouped by day.
-- **Week strip** with dots on busy days, a month picker, and Today, plus keyboard navigation (arrow keys, `t` for today, `Esc`).
+- **Show or hide all-day events** from the **...** menu. They're shown by default; hiding them also removes them from search and the week strip's busy-day dots.
+- **Week strip** with dots on busy days, a month picker, and Today, plus keyboard navigation (arrow keys, `t` for today, `Esc`). The **...** menu can start weeks on Monday and show ISO week numbers; the default is Sunday without numbers, and switching back to Sunday turns the numbers off.
 - **Join** buttons for Teams, Zoom, Webex, Google Meet, and other online-meeting links.
 - **Search** across subject, location, organizer, and body preview.
 - **Hover over an event** to see its full subject, time, location, and organizer.
 - **Right-click an event** to join it, copy the meeting link, open it in Outlook or Teams, or email the organizer.
+- **Dock as a sidebar** on the left or right edge, always visible or auto-hidden, from the sidebar button or the **...** menu. Drag the inner edge to resize.
 - Follows the Windows light or dark theme. Options to start with Windows (quietly, in the background) and to switch accounts.
 - Closing its taskbar window, or **Exit** from the tray menu, quits the app.
 
 Read-only by design. Creating or editing events opens Outlook on the web by default. The **...** menu can switch this to Outlook Classic, which opens the matching appointment directly (if it can't find it, the event opens on the web instead), or to Teams when the Teams app is installed.
+
+**Keep open** in the **...** menu turns the popup into a normal window: it stays open when you click away, and you can drag it by its header to keep your calendar on a second monitor.
 
 ## People features
 
@@ -63,7 +67,7 @@ There's no app registration and no admin consent. It uses the same sign-in you a
 2. The app reads the access token that Outlook on the web sends with its own requests. The token is kept **in memory only**: it is never logged or written to disk, and it is refreshed as needed. The authentication WebView is created on demand and disposed after acquisition, cancellation, or timeout, instead of keeping a blank browser running. Calendar has no idle WebView; browser processes briefly return for sign-in and token refresh. People still needs its separate UI WebView.
 3. That token is used to call the Outlook REST `calendarview` endpoint. Calendar displays the results in a native **WinUI 3** window, with Fluent controls, a native date picker and menus, keyboard navigation, system light/dark and high-contrast support, and an acrylic backdrop. Only authentication uses WebView2; the Calendar interface does not render HTML or JavaScript. People continues to use its existing HTML/CSS/JS interface in a second WebView2.
 
-Calendar's view and event-opening preferences are saved in `HKCU\Software\OpenCalendarCompanion`. Existing sign-in state is reused; browser-local UI preferences from the previous Calendar interface are not imported.
+Calendar's preferences (view, event opener, week start, all-day visibility, Keep open, and sidebar) are saved in `HKCU\Software\OpenCalendarCompanion`. Existing sign-in state is reused; browser-local UI preferences from the previous Calendar interface are not imported.
 
 The WebView2 profile (cookies, sign-in state) is stored in `%LOCALAPPDATA%\OpenCalendarCompanion` (or `%LOCALAPPDATA%\OpenPeopleCompanion`). **Sign in...** in the tray menu brings the sign-in window back. **Switch account** clears the profile and signs in again.
 

@@ -9,6 +9,8 @@ internal sealed record CalendarItem(CalendarEvent Event, DateTime Start, DateTim
         DateTime.Parse(item.End, CultureInfo.InvariantCulture));
 
     public bool IsAllDay => Event.IsAllDay || End - Start >= TimeSpan.FromDays(1);
+    // Hiding all-day events uses Outlook's all-day flag; long timed events stay visible.
+    public bool IsVisible(bool showAllDay) => showAllDay || !Event.IsAllDay;
     public bool OccursOn(DateTime day) => Start < day.Date.AddDays(1) && End > day.Date;
     public bool Matches(string query) => new[] { Event.Subject, Event.Location, Event.Organizer, Event.Preview }
         .Any(value => value?.Contains(query, StringComparison.CurrentCultureIgnoreCase) == true);
@@ -19,6 +21,11 @@ internal sealed record EventPlacement(CalendarItem Item, double StartMinute, dou
 internal static class CalendarLayout
 {
     public const double HourHeight = 72;
+
+    public static DateTime WeekStart(DateTime day, bool mondayFirst) =>
+        day.Date.AddDays(-(((int)day.DayOfWeek + (mondayFirst ? 6 : 0)) % 7));
+
+    public static (int Year, int Number) IsoWeek(DateTime day) => (ISOWeek.GetYear(day), ISOWeek.GetWeekOfYear(day));
 
     public static IReadOnlyList<EventPlacement> Arrange(IEnumerable<CalendarItem> events, DateTime day)
     {

@@ -7,6 +7,38 @@ public class CalendarLayoutTests
 {
     static readonly DateTime Day = new(2026, 12, 3);
 
+    [Theory]
+    [InlineData("2026-12-03", false, "2026-11-29")] // Thursday, Sunday-first
+    [InlineData("2026-12-03", true, "2026-11-30")]  // Thursday, Monday-first
+    [InlineData("2026-12-06", true, "2026-11-30")]  // Sunday belongs to the previous Monday's week
+    [InlineData("2026-12-06", false, "2026-12-06")]
+    [InlineData("2026-11-30", true, "2026-11-30")]
+    public void WeekStartHonorsTheFirstDayOfWeek(string day, bool mondayFirst, string expected)
+    {
+        Assert.Equal(DateTime.Parse(expected), CalendarLayout.WeekStart(DateTime.Parse(day).AddHours(15), mondayFirst));
+    }
+
+    [Theory]
+    [InlineData("2026-12-31", 2026, 53)]
+    [InlineData("2027-01-03", 2026, 53)] // early January can belong to the previous ISO year
+    [InlineData("2024-12-30", 2025, 1)]  // late December can belong to the next ISO year
+    [InlineData("2026-12-03", 2026, 49)]
+    public void IsoWeekUsesIsoYearBoundaries(string day, int year, int number)
+    {
+        Assert.Equal((year, number), CalendarLayout.IsoWeek(DateTime.Parse(day)));
+    }
+
+    [Fact]
+    public void HidingAllDayEventsUsesTheOutlookFlag()
+    {
+        var holiday = CalendarItem.From(Event("Holiday", Day, Day.AddDays(1), isAllDay: true));
+        var conference = Item("Conference", 0, 0, 1440); // spans a day but isn't marked all-day
+
+        Assert.True(holiday.IsVisible(showAllDay: true));
+        Assert.False(holiday.IsVisible(showAllDay: false));
+        Assert.True(conference.IsVisible(showAllDay: false));
+    }
+
     [Fact]
     public void OverlappingEventsUseSeparateColumnsAndWidenIntoAvailableSpace()
     {
@@ -95,8 +127,10 @@ public class CalendarLayoutTests
     static CalendarItem Item(string subject, int hour, int minute, int duration)
     {
         var start = Day.AddHours(hour).AddMinutes(minute);
-        var end = start.AddMinutes(duration);
-        return CalendarItem.From(new CalendarEvent(subject, subject, start.ToString("s"), end.ToString("s"),
-            false, false, "Busy", "Accepted", null, null, null, false, false, null, null, null, null));
+        return CalendarItem.From(Event(subject, start, start.AddMinutes(duration)));
     }
+
+    static CalendarEvent Event(string subject, DateTime start, DateTime end, bool isAllDay = false) =>
+        new(subject, subject, start.ToString("s"), end.ToString("s"),
+            isAllDay, false, "Busy", "Accepted", null, null, null, false, false, null, null, null, null);
 }

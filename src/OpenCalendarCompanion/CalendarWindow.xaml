@@ -2,100 +2,112 @@
     x:Class="OpenCalendarCompanion.CalendarWindow"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:local="using:OpenCalendarCompanion"
     Title="Open Calendar Companion">
     <Window.SystemBackdrop>
         <DesktopAcrylicBackdrop />
     </Window.SystemBackdrop>
-    <Grid x:Name="Root" Padding="16" RowSpacing="12" KeyDown="OnKeyDown">
-        <Grid.RowDefinitions>
-            <RowDefinition Height="Auto" />
-            <RowDefinition Height="Auto" />
-            <RowDefinition Height="Auto" />
-            <RowDefinition Height="Auto" />
-            <RowDefinition Height="Auto" />
-            <RowDefinition Height="Auto" />
-            <RowDefinition Height="*" />
-            <RowDefinition Height="Auto" />
-        </Grid.RowDefinitions>
-        <Grid ColumnSpacing="8">
-            <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="Auto" />
-                <ColumnDefinition Width="*" />
-                <ColumnDefinition Width="Auto" />
-                <ColumnDefinition Width="Auto" />
-            </Grid.ColumnDefinitions>
-            <FontIcon Glyph="&#xE787;" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" FontSize="20" />
-            <TextBlock Grid.Column="1" Text="Calendar" Style="{ThemeResource BodyStrongTextBlockStyle}" VerticalAlignment="Center" />
-            <Button Grid.Column="2" Click="OnNewEvent" AutomationProperties.Name="New event" ToolTipService.ToolTip="New event">
-                <FontIcon Glyph="&#xE710;" FontSize="16" />
-            </Button>
-            <Button Grid.Column="3" AutomationProperties.Name="More options" ToolTipService.ToolTip="More options">
-                <FontIcon Glyph="&#xE712;" FontSize="16" />
-                <Button.Flyout>
-                    <MenuFlyout Opening="OnMoreOpening">
-                        <MenuFlyoutItem Text="Refresh" Click="OnRefresh">
-                            <MenuFlyoutItem.Icon><SymbolIcon Symbol="Refresh" /></MenuFlyoutItem.Icon>
-                        </MenuFlyoutItem>
-                        <MenuFlyoutItem Text="Open Outlook on the web" Click="OnOpenOutlook" />
-                        <MenuFlyoutSubItem x:Name="DestinationMenu" Text="Open events in" />
-                        <MenuFlyoutSeparator />
-                        <MenuFlyoutItem Text="About Open Calendar Companion" Click="OnAbout" />
-                    </MenuFlyout>
-                </Button.Flyout>
-            </Button>
-        </Grid>
-        <AutoSuggestBox x:Name="SearchBox" Grid.Row="1" PlaceholderText="Search your calendar" QueryIcon="Find"
-                        AutomationProperties.Name="Search calendar" TextChanged="OnSearchChanged" />
-        <Grid Grid.Row="2" ColumnSpacing="8">
-            <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="*" />
-                <ColumnDefinition Width="Auto" />
-                <ColumnDefinition Width="Auto" />
-            </Grid.ColumnDefinitions>
-            <CalendarDatePicker x:Name="DatePicker" DateChanged="OnDateChanged" DateFormat="{}{dayofweek.abbreviated}, {month.abbreviated} {day.integer}"
-                                HorizontalAlignment="Stretch" AutomationProperties.Name="Selected date" />
-            <Button Grid.Column="1" Content="Today" Click="OnToday" />
-            <ComboBox x:Name="ViewPicker" Grid.Column="2" SelectedIndex="0" SelectionChanged="OnViewChanged"
-                      AutomationProperties.Name="Calendar view" MinWidth="94">
-                <ComboBoxItem Content="Day" />
-                <ComboBoxItem Content="Agenda" />
-            </ComboBox>
-        </Grid>
-        <Grid Grid.Row="3" ColumnSpacing="4">
-            <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="Auto" />
-                <ColumnDefinition Width="*" />
-                <ColumnDefinition Width="Auto" />
-            </Grid.ColumnDefinitions>
-            <Button Click="OnPreviousWeek" Padding="5,8" AutomationProperties.Name="Previous week">
-                <FontIcon Glyph="&#xE76B;" FontSize="12" />
-            </Button>
-            <Grid x:Name="WeekStrip" Grid.Column="1" ColumnSpacing="2">
+    <Grid>
+        <Grid x:Name="Root" Padding="16" RowSpacing="12" KeyDown="OnKeyDown">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="*" />
+                <RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
+            <!-- With Keep open on, drag the header (not its buttons) to move the window. -->
+            <Grid x:Name="Header" ColumnSpacing="8" Background="Transparent" PointerPressed="OnHeaderPointerPressed">
                 <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="*" /><ColumnDefinition Width="*" /><ColumnDefinition Width="*" />
-                    <ColumnDefinition Width="*" /><ColumnDefinition Width="*" /><ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
+                <FontIcon Glyph="&#xE787;" Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" FontSize="20" />
+                <TextBlock Grid.Column="1" Text="Calendar" Style="{ThemeResource BodyStrongTextBlockStyle}" VerticalAlignment="Center" />
+                <ToggleButton x:Name="DockButton" Grid.Column="2" Click="OnDockButton"
+                              AutomationProperties.Name="Dock as sidebar" ToolTipService.ToolTip="Dock as sidebar">
+                    <FontIcon Glyph="&#xE90D;" FontSize="16" />
+                </ToggleButton>
+                <Button Grid.Column="3" Click="OnNewEvent" AutomationProperties.Name="New event" ToolTipService.ToolTip="New event">
+                    <FontIcon Glyph="&#xE710;" FontSize="16" />
+                </Button>
+                <Button Grid.Column="4" AutomationProperties.Name="More options" ToolTipService.ToolTip="More options">
+                    <FontIcon Glyph="&#xE712;" FontSize="16" />
+                    <Button.Flyout>
+                        <MenuFlyout x:Name="MoreMenu" Opening="OnMoreOpening" />
+                    </Button.Flyout>
+                </Button>
             </Grid>
-            <Button Grid.Column="2" Click="OnNextWeek" Padding="5,8" AutomationProperties.Name="Next week">
-                <FontIcon Glyph="&#xE76C;" FontSize="12" />
-            </Button>
+            <AutoSuggestBox x:Name="SearchBox" Grid.Row="1" PlaceholderText="Search your calendar" QueryIcon="Find"
+                            AutomationProperties.Name="Search calendar" TextChanged="OnSearchChanged" />
+            <Grid Grid.Row="2" ColumnSpacing="8">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <CalendarDatePicker x:Name="DatePicker" DateChanged="OnDateChanged" DateFormat="{}{dayofweek.abbreviated}, {month.abbreviated} {day.integer}"
+                                    HorizontalAlignment="Stretch" AutomationProperties.Name="Selected date" />
+                <Button Grid.Column="1" Content="Today" Click="OnToday" />
+                <ComboBox x:Name="ViewPicker" Grid.Column="2" SelectedIndex="0" SelectionChanged="OnViewChanged"
+                          AutomationProperties.Name="Calendar view" MinWidth="94">
+                    <ComboBoxItem Content="Day" />
+                    <ComboBoxItem Content="Agenda" />
+                </ComboBox>
+            </Grid>
+            <Grid Grid.Row="3" ColumnSpacing="4" RowSpacing="4">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <TextBlock x:Name="WeekNumberText" Grid.Column="1" Visibility="Collapsed" Style="{ThemeResource CaptionTextBlockStyle}"
+                           Foreground="{ThemeResource TextFillColorSecondaryBrush}" AutomationProperties.LiveSetting="Polite" />
+                <Button Grid.Row="1" Click="OnPreviousWeek" Padding="5,8" AutomationProperties.Name="Previous week">
+                    <FontIcon Glyph="&#xE76B;" FontSize="12" />
+                </Button>
+                <Grid x:Name="WeekStrip" Grid.Row="1" Grid.Column="1" ColumnSpacing="2">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" /><ColumnDefinition Width="*" /><ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="*" /><ColumnDefinition Width="*" /><ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+                </Grid>
+                <Button Grid.Row="1" Grid.Column="2" Click="OnNextWeek" Padding="5,8" AutomationProperties.Name="Next week">
+                    <FontIcon Glyph="&#xE76C;" FontSize="12" />
+                </Button>
+            </Grid>
+            <InfoBar x:Name="StatusBar" Grid.Row="4" IsOpen="False" IsClosable="False" Severity="Error">
+                <InfoBar.ActionButton>
+                    <Button Content="Try again" Click="OnRefresh" />
+                </InfoBar.ActionButton>
+            </InfoBar>
+            <ProgressBar x:Name="LoadingBar" Grid.Row="5" IsIndeterminate="False" Visibility="Collapsed"
+                         AutomationProperties.Name="Loading calendar" />
+            <Grid Grid.Row="6">
+                <ScrollViewer x:Name="CalendarScroller" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+                    <StackPanel x:Name="EventsPanel" Spacing="8" />
+                </ScrollViewer>
+                <TextBlock x:Name="EmptyMessage" Text="Loading your calendar..." HorizontalAlignment="Center"
+                           VerticalAlignment="Center" TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+            </Grid>
+            <Button x:Name="UpNext" Grid.Row="7" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
+                    Click="OnUpNext" Visibility="Collapsed" />
         </Grid>
-        <InfoBar x:Name="StatusBar" Grid.Row="4" IsOpen="False" IsClosable="False" Severity="Error">
-            <InfoBar.ActionButton>
-                <Button Content="Try again" Click="OnRefresh" />
-            </InfoBar.ActionButton>
-        </InfoBar>
-        <ProgressBar x:Name="LoadingBar" Grid.Row="5" IsIndeterminate="False" Visibility="Collapsed"
-                     AutomationProperties.Name="Loading calendar" />
-        <Grid Grid.Row="6">
-            <ScrollViewer x:Name="CalendarScroller" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
-                <StackPanel x:Name="EventsPanel" Spacing="8" />
-            </ScrollViewer>
-            <TextBlock x:Name="EmptyMessage" Text="Loading your calendar..." HorizontalAlignment="Center"
-                       VerticalAlignment="Center" TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-        </Grid>
-        <Button x:Name="UpNext" Grid.Row="7" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
-                Click="OnUpNext" Visibility="Collapsed" />
+        <!-- Docked: drag the inner edge to change the sidebar width. -->
+        <local:ResizeGrip x:Name="DockGrip" Width="4" Visibility="Collapsed" Background="{ThemeResource DividerStrokeColorDefaultBrush}"
+                          AutomationProperties.Name="Resize sidebar"
+                          PointerPressed="OnGripPressed" PointerMoved="OnGripMoved"
+                          PointerReleased="OnGripReleased" PointerCaptureLost="OnGripReleased" />
     </Grid>
 </Window>

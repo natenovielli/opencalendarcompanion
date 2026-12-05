@@ -36,7 +36,8 @@ public sealed partial class CalendarWindow : Window
     DateTime selected = DateTime.Today, loadedAt, lastShown;
     DateTime rangeStart, rangeEnd;
     string query = "", opener = EventOpener.Web;
-    bool ready, loading;
+    bool ready, loading, showAllDay = true, weekStartsMonday, showWeekNumbers;
+    IReadOnlyList<CalendarItem> visible = [];
     int loadVersion;
     CancellationTokenSource? loadCancellation;
     Canvas? timeline;
@@ -71,8 +72,13 @@ public sealed partial class CalendarWindow : Window
             if (settings?.GetValue(OpenerSetting) is string saved && EventOpener.IsValid(saved))
                 opener = saved;
             ViewPicker.SelectedIndex = settings?.GetValue("View") as string == "agenda" ? 1 : 0;
+            showAllDay = settings?.GetValue("ShowAllDay") is not 0;
+            weekStartsMonday = settings?.GetValue("WeekStartsMonday") is 1;
+            showWeekNumbers = weekStartsMonday && settings?.GetValue("ShowWeekNumbers") is 1;
+            keepOpen = settings?.GetValue("KeepOpen") is 1 || Environment.GetEnvironmentVariable("OCC_PIN") == "1";
         }
         catch (System.Security.SecurityException ex) { ShowStatus("Could not read preferences: " + ex.Message, false); }
+        DatePicker.FirstDayOfWeek = FirstDayOfWeek;
         DatePicker.Date = new DateTimeOffset(selected);
         ready = true;
         Root.ActualThemeChanged += (_, _) => Render(false);
@@ -95,7 +101,7 @@ public sealed partial class CalendarWindow : Window
     {
         if (disposed) return;
         var start = query.Length > 0 ? DateTime.Today.AddDays(-30) :
-            selected.AddDays(-(int)selected.DayOfWeek - 7);
+            CalendarLayout.WeekStart(selected, weekStartsMonday).AddDays(-7);
         var end = query.Length > 0 ? DateTime.Today.AddDays(90) : start.AddDays(42);
         if (!force && rangeStart <= start && rangeEnd >= end)
         {
@@ -174,20 +180,21 @@ public sealed partial class CalendarWindow : Window
     void Render(bool scroll)
     {
         if (!ready || disposed) return;
+        visible = events.Where(item => item.IsVisible(showAllDay)).ToList();
         RenderWeek();
         var offset = CalendarScroller.VerticalOffset;
         var focused = Root.XamlRoot is { } root ? (FocusManager.GetFocusedElement(root) as FrameworkElement)?.Tag as string : null;
         timeline = null;
         nowLine = null;
         EventsPanel.Children.Clear();
-        var found = query.Length > 0 ? events.Where(item => item.Matches(query)).OrderBy(item => item.Start).ToList() : null;
+        var found = query.Length > 0 ? visible.Where(item => item.Matches(query)).OrderBy(item => item.Start).ToList() : null;
         if (found != null)
             RenderAgenda(found.GroupBy(item => item.Start.Date).Select(group => (group.Key, group.AsEnumerable())));
         else if (ViewPicker.SelectedIndex == 1)
             RenderAgenda(Enumerable.Range(0, 14).Select(day =>
             {
                 var date = selected.AddDays(day);
-                return (date, events.Where(item => item.OccursOn(date)).OrderByDescending(item => item.IsAllDay).ThenBy(item => item.Start).AsEnumerable());
+                return (date, visible.Where(item => item.OccursOn(date)).OrderByDescending(item => item.IsAllDay).ThenBy(item => item.Start).AsEnumerable());
             }));
         else RenderDay();
         EmptyMessage.Visibility = query.Length > 0 && found?.Count == 0 || ViewPicker.SelectedIndex == 1 && EventsPanel.Children.Count == 0
@@ -202,7 +209,7 @@ public sealed partial class CalendarWindow : Window
         if (focused != null) FindEventButton(EventsPanel, focused)?.Focus(FocusState.Programmatic);
         if (scroll && timeline != null)
         {
-            var items = CalendarLayout.Arrange(events, selected);
+            var items = CalendarLayout.Arrange(visible, selected);
             var first = items.FirstOrDefault()?.StartMinute / 60 ?? 8;
             var target = Math.Min(first, 8);
             if (selected == DateTime.Today)
@@ -233,10 +240,21 @@ public sealed partial class CalendarWindow : Window
         return null;
     }
 
+    Windows.Globalization.DayOfWeek FirstDayOfWeek =>
+        weekStartsMonday ? Windows.Globalization.DayOfWeek.Monday : Windows.Globalization.DayOfWeek.Sunday;
+
     void RenderWeek()
     {
         WeekStrip.Children.Clear();
-        var start = selected.AddDays(-(int)selected.DayOfWeek);
+        WeekNumberText.Visibility = showWeekNumbers ? Visibility.Visible : Visibility.Collapsed;
+        if (showWeekNumbers)
+        {
+            var (year, number) = CalendarLayout.IsoWeek(selected);
+            WeekNumberText.Text = $"Week {number}";
+            ToolTipService.SetToolTip(WeekNumberText, $"ISO week {number}, {year}");
+            AutomationProperties.SetName(WeekNumberText, $"ISO week {number}, {year}");
+        }
+        var start = CalendarLayout.WeekStart(selected, weekStartsMonday);
         for (var index = 0; index < 7; index++)
         {
             var date = start.AddDays(index);
@@ -250,7 +268,7 @@ public sealed partial class CalendarWindow : Window
             content.Children.Add(new Ellipse
             {
                 Width = 4, Height = 4, Fill = new SolidColorBrush(Colors.Gray),
-                Opacity = events.Any(item => item.OccursOn(date) && !item.Event.IsCancelled) ? 1 : 0
+                Opacity = visible.Any(item => item.OccursOn(date) && !item.Event.IsCancelled) ? 1 : 0
             });
             var button = new ToggleButton
             {
@@ -266,11 +284,11 @@ public sealed partial class CalendarWindow : Window
 
     void RenderDay()
     {
-        foreach (var item in events.Where(item => item.IsAllDay && item.OccursOn(selected)))
+        foreach (var item in visible.Where(item => item.IsAllDay && item.OccursOn(selected)))
             EventsPanel.Children.Add(EventCard(item, false));
         timeline = new Canvas { Height = CalendarLayout.HourHeight * 24, HorizontalAlignment = HorizontalAlignment.Stretch };
         var canvas = timeline;
-        var placements = CalendarLayout.Arrange(events, selected);
+        var placements = CalendarLayout.Arrange(visible, selected);
         var cards = new List<(EventPlacement Placement, FrameworkElement Card)>();
         var lines = new List<Rectangle>();
         for (var hour = 0; hour < 24; hour++)
@@ -488,29 +506,109 @@ public sealed partial class CalendarWindow : Window
         }
     }
 
-    void SaveSetting(string name, string value)
+    bool SaveSetting(string name, object value)
     {
         try
         {
             using var settings = Registry.CurrentUser.CreateSubKey(settingsKey);
-            settings.SetValue(name, value);
+            settings.SetValue(name, value is bool flag ? flag ? 1 : 0 : value);
+            return true;
         }
         catch (Exception ex) when (ex is UnauthorizedAccessException or System.Security.SecurityException or IOException)
         {
             ShowStatus("Couldn't save your preference: " + ex.Message, false);
+            return false;
         }
     }
 
+    // Built on each open so checks and availability (Teams, docking) are current.
     void OnMoreOpening(object? sender, object args)
     {
-        DestinationMenu.Items.Clear();
-        foreach (var (key, label) in new[] { (EventOpener.Web, "Outlook on the web"), (EventOpener.Classic, "Outlook Classic"), (EventOpener.Teams, "Teams") })
+        var items = MoreMenu.Items;
+        items.Clear();
+        MenuFlyoutItemBase Command(string text, Action action, Symbol? icon = null)
         {
-            if (key == EventOpener.Teams && !Program.TeamsAvailable()) continue;
-            var option = new RadioMenuFlyoutItem { Text = label, GroupName = "EventOpener", IsChecked = ActiveOpener == key };
-            option.Click += (_, _) => { opener = key; SaveSetting(OpenerSetting, key); };
-            DestinationMenu.Items.Add(option);
+            var item = new MenuFlyoutItem { Text = text };
+            if (icon is { } symbol) item.Icon = new SymbolIcon(symbol);
+            item.Click += (_, _) => action();
+            return item;
         }
+        MenuFlyoutItemBase Check(string text, bool on, Action action, bool enabled = true)
+        {
+            var item = new ToggleMenuFlyoutItem { Text = text, IsChecked = on, IsEnabled = enabled };
+            item.Click += (_, _) => action();
+            return item;
+        }
+        MenuFlyoutItemBase Radio(string text, string group, bool on, Action action)
+        {
+            var item = new RadioMenuFlyoutItem { Text = text, GroupName = group, IsChecked = on };
+            item.Click += (_, _) => action();
+            return item;
+        }
+        MenuFlyoutSubItem Submenu(string text, params MenuFlyoutItemBase?[] children)
+        {
+            var submenu = new MenuFlyoutSubItem { Text = text };
+            foreach (var child in children) if (child != null) submenu.Items.Add(child);
+            return submenu;
+        }
+
+        items.Add(Command("Refresh", RequestRefresh, Symbol.Refresh));
+        items.Add(Command("Open Outlook on the web", () => PopupForm.OpenUrl("https://outlook.office.com/calendar/")));
+        items.Add(new MenuFlyoutSeparator());
+        items.Add(Submenu("Dock as sidebar",
+            Radio("Left", "Dock", DockSide == "left", () => SetDock("left", DockAutoHide)),
+            Radio("Right", "Dock", DockSide == "right", () => SetDock("right", DockAutoHide)),
+            Check("Auto-hide", DockAutoHide, () => SetDock(Docked ? DockSide : "right", !DockAutoHide)),
+            Docked ? Command("Undock", () => SetDock("", DockAutoHide)) : null));
+        items.Add(Check("Keep open", keepOpen, () => SetKeepOpen(!keepOpen)));
+        items.Add(new MenuFlyoutSeparator());
+        items.Add(Check("Show all-day events", showAllDay, ToggleAllDay));
+        items.Add(Submenu("Start week on",
+            Radio("Sunday", "WeekStart", !weekStartsMonday, () => SetWeekStartsMonday(false)),
+            Radio("Monday", "WeekStart", weekStartsMonday, () => SetWeekStartsMonday(true))));
+        items.Add(Check(weekStartsMonday ? "Show ISO week numbers" : "ISO week numbers require Monday",
+            showWeekNumbers, ToggleWeekNumbers, enabled: weekStartsMonday));
+        items.Add(new MenuFlyoutSeparator());
+        items.Add(Submenu("Open events in",
+            Radio("Outlook on the web", "EventOpener", ActiveOpener == EventOpener.Web, () => SetOpener(EventOpener.Web)),
+            Radio("Outlook Classic", "EventOpener", ActiveOpener == EventOpener.Classic, () => SetOpener(EventOpener.Classic)),
+            Program.TeamsAvailable() ? Radio("Teams", "EventOpener", ActiveOpener == EventOpener.Teams, () => SetOpener(EventOpener.Teams)) : null));
+        items.Add(new MenuFlyoutSeparator());
+        items.Add(Command("About Open Calendar Companion", () => PopupForm.OpenUrl(AppInfo.ProjectUrl)));
+    }
+
+    void SetOpener(string value)
+    {
+        opener = value;
+        SaveSetting(OpenerSetting, value);
+    }
+
+    void ToggleAllDay()
+    {
+        // Keep the current visibility if it can't be saved, so it doesn't silently revert on restart.
+        if (!SaveSetting("ShowAllDay", !showAllDay)) return;
+        showAllDay = !showAllDay;
+        Render(false);
+    }
+
+    void SetWeekStartsMonday(bool monday)
+    {
+        if (weekStartsMonday == monday) return;
+        weekStartsMonday = monday;
+        if (!monday) showWeekNumbers = false;
+        SaveSetting("WeekStartsMonday", monday);
+        SaveSetting("ShowWeekNumbers", showWeekNumbers);
+        DatePicker.FirstDayOfWeek = FirstDayOfWeek;
+        Render(false);
+        _ = LoadAsync();
+    }
+
+    void ToggleWeekNumbers()
+    {
+        if (!weekStartsMonday) return;
+        showWeekNumbers = !showWeekNumbers;
+        SaveSetting("ShowWeekNumbers", showWeekNumbers);
+        RenderWeek();
     }
 
     void OnSearchChanged(AutoSuggestBox sender, AutoSuggestBoxTextChangedEventArgs args)
@@ -537,8 +635,7 @@ public sealed partial class CalendarWindow : Window
     void OnNextWeek(object sender, RoutedEventArgs args) => SelectDate(selected.AddDays(7));
     void OnRefresh(object sender, RoutedEventArgs args) => RequestRefresh();
     void OnNewEvent(object sender, RoutedEventArgs args) => Program.NewEvent(ActiveOpener);
-    void OnOpenOutlook(object sender, RoutedEventArgs args) => PopupForm.OpenUrl("https://outlook.office.com/calendar/");
-    void OnAbout(object sender, RoutedEventArgs args) => PopupForm.OpenUrl(AppInfo.ProjectUrl);
+    void OnDockButton(object sender, RoutedEventArgs args) => SetDock(Docked ? "" : "right", DockAutoHide);
     void OnUpNext(object sender, RoutedEventArgs args)
     {
         if (nextEvent?.Event.JoinUrl is { } link) PopupForm.Join(link);

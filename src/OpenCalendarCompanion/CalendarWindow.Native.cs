@@ -3,6 +3,7 @@ using System.Runtime.InteropServices;
 using Companion;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Input;
 using Windows.Graphics;
 using Drawing = System.Drawing;
 using Forms = System.Windows.Forms;
@@ -19,6 +20,9 @@ public sealed partial class CalendarWindow : ICompanionPopup
     Drawing.Point? lastAnchor;
     DateTime lastHidden;
     bool restoring, disposed, minimized;
+    // Keep open: a normal window that stays put when you click away and can be dragged by its header.
+    bool keepOpen;
+    RectInt32? keptBounds;
 
     public event EventHandler? PopupClosed;
 
@@ -29,7 +33,7 @@ public sealed partial class CalendarWindow : ICompanionPopup
         presenter.IsResizable = false;
         presenter.IsMaximizable = false;
         presenter.IsMinimizable = true;
-        presenter.IsAlwaysOnTop = true;
+        presenter.IsAlwaysOnTop = !keepOpen;
         RemoveDialogFrame();
         UpdateWindowBorder();
         if (!SetWindowSubclass(hwnd, windowProc, 1, 0))
@@ -38,9 +42,7 @@ public sealed partial class CalendarWindow : ICompanionPopup
             ShowStatus("Ctrl+Alt+C is already in use. You can still open Calendar from the taskbar or tray.", false);
         Activated += (_, args) =>
         {
-            if (args.WindowActivationState == WindowActivationState.Deactivated &&
-                Environment.GetEnvironmentVariable("OCC_PIN") != "1")
-                HidePopup();
+            if (args.WindowActivationState == WindowActivationState.Deactivated && !keepOpen) HidePopup();
         };
         Closed += (_, _) =>
         {
@@ -48,6 +50,25 @@ public sealed partial class CalendarWindow : ICompanionPopup
             Cleanup();
             PopupClosed?.Invoke(this, EventArgs.Empty);
         };
+        LoadDock();
+    }
+
+    void SetKeepOpen(bool on)
+    {
+        keepOpen = on;
+        presenter.IsAlwaysOnTop = Docked || !on;
+        if (!on) keptBounds = null;
+        SaveSetting("KeepOpen", on);
+    }
+
+    void OnHeaderPointerPressed(object sender, PointerRoutedEventArgs args)
+    {
+        // Buttons handle their own presses, so this only fires on the header's empty space and labels.
+        if (!keepOpen || Docked || !IsOpen || !args.GetCurrentPoint(Header).Properties.IsLeftButtonPressed) return;
+        args.Handled = true;
+        ReleaseCapture();
+        SendMessage(hwnd, 0x00A1, 2, 0); // WM_NCLBUTTONDOWN on HTCAPTION: Windows moves the window until release
+        keptBounds = new RectInt32(AppWindow.Position.X, AppWindow.Position.Y, AppWindow.Size.Width, AppWindow.Size.Height);
     }
 
     public void ShowPopupFromLauncher()
@@ -62,6 +83,19 @@ public sealed partial class CalendarWindow : ICompanionPopup
     public void ShowPopup(Drawing.Point? anchor = null)
     {
         if (disposed) return;
+        if (Docked)
+        {
+            if (presenter.State == OverlappedPresenterState.Minimized)
+            {
+                restoring = true;
+                presenter.Restore();
+                restoring = false;
+            }
+            SetCollapsed(false);
+            Activate();
+            _ = OnShownAsync();
+            return;
+        }
         var screen = Forms.Screen.FromPoint(screenPreference.Select(anchor, Forms.Cursor.Position));
         screenPreference.Remember(screen.Bounds.Location);
         var area = screen.WorkingArea;
@@ -82,15 +116,17 @@ public sealed partial class CalendarWindow : ICompanionPopup
             else
                 y = Math.Clamp(location.Y - height / 2, area.Top + margin, area.Bottom - height - margin);
         }
+        var bounds = new RectInt32(x, y, width, height);
+        if (keepOpen && keptBounds is { } kept && Forms.Screen.AllScreens.Any(s =>
+            s.WorkingArea.IntersectsWith(new Drawing.Rectangle(kept.X, kept.Y, kept.Width, kept.Height))))
+            bounds = kept;
         restoring = true;
-        var cloak = 1;
-        DwmSetWindowAttribute(hwnd, 13, ref cloak, sizeof(int));
+        Cloak(true);
         presenter.Restore();
         RemoveDialogFrame();
-        AppWindow.MoveAndResize(new RectInt32(x, y, width, height));
+        AppWindow.MoveAndResize(bounds);
         AppWindow.Show();
-        cloak = 0;
-        DwmSetWindowAttribute(hwnd, 13, ref cloak, sizeof(int));
+        Cloak(false);
         restoring = false;
         Activate();
         _ = OnShownAsync();
@@ -98,7 +134,9 @@ public sealed partial class CalendarWindow : ICompanionPopup
 
     void HidePopup()
     {
-        if (disposed || !IsOpen) return;
+        if (disposed) return;
+        if (Docked) { if (DockAutoHide) SetCollapsed(true); return; }
+        if (!IsOpen) return;
         presenter.Minimize();
         lastHidden = DateTime.UtcNow;
     }
@@ -110,7 +148,9 @@ public sealed partial class CalendarWindow : ICompanionPopup
         else if ((DateTime.UtcNow - lastHidden).TotalMilliseconds >= 300) ShowPopup(screenPreference.LauncherAnchor(Forms.Cursor.Position));
     }
 
-    bool IsOpen => AppWindow.IsVisible && presenter.State != OverlappedPresenterState.Minimized;
+    // A docked sidebar counts as open only while it's in use, so the hotkey and tray bring it forward.
+    bool IsOpen => AppWindow.IsVisible && presenter.State != OverlappedPresenterState.Minimized && !collapsed &&
+        (!Docked || GetForegroundWindow() == hwnd);
 
     public void RequestRefresh() => _ = LoadAsync(true);
 
@@ -139,6 +179,7 @@ public sealed partial class CalendarWindow : ICompanionPopup
 
     nint WindowMessage(nint window, uint message, nuint wParam, nint lParam, nuint id, nuint data)
     {
+        if (DockMessage(message, wParam, lParam)) return 0;
         if (message == 0x0312 && wParam == HotkeyId) { if (IsOpen) HidePopup(); else ShowPopup(); return 0; }
         if (message == 0x0112)
         {
@@ -154,7 +195,8 @@ public sealed partial class CalendarWindow : ICompanionPopup
         {
             var wasMinimized = minimized;
             minimized = wParam == 1;
-            if (wasMinimized && !minimized && !restoring)
+            // Restored by something other than the taskbar (e.g. Alt+Tab): put it in the right place.
+            if (wasMinimized && !minimized && !restoring && !Docked)
                 DispatcherQueue.TryEnqueue(() => { if (!disposed) ShowPopup(); });
         }
         if (message is 0x001A or 0x031A)
@@ -177,6 +219,7 @@ public sealed partial class CalendarWindow : ICompanionPopup
         loadCancellation?.Cancel();
         loadCancellation?.Dispose();
         UnregisterHotKey(hwnd, HotkeyId);
+        CleanupDock();
         RemoveWindowSubclass(hwnd, windowProc, 1);
     }
 
@@ -201,4 +244,7 @@ public sealed partial class CalendarWindow : ICompanionPopup
     [DllImport("user32.dll")] static extern nint MonitorFromPoint(NativePoint point, uint flags);
     [DllImport("shcore.dll")] static extern int GetDpiForMonitor(nint monitor, int type, out uint x, out uint y);
     [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(nint hwnd, int attribute, ref int value, int size);
+    [DllImport("user32.dll")] static extern bool ReleaseCapture();
+    [DllImport("user32.dll")] static extern nint SendMessage(nint hwnd, uint message, nint wParam, nint lParam);
+    [DllImport("user32.dll")] static extern nint GetForegroundWindow();
 }
