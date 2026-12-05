@@ -1,7 +1,6 @@
 using System.Text;
 using System.Text.Json;
 using Microsoft.Web.WebView2.Core;
-using Microsoft.Web.WebView2.WinForms;
 
 namespace Companion;
 
@@ -25,52 +24,24 @@ public interface ITokenProvider
 public sealed class OwaTokenProvider : ITokenProvider, IDisposable
 {
     static readonly TimeSpan SignInPromptDelay = TimeSpan.FromSeconds(20);
-    // If OWA signed in but never called a service we're waiting for, stop waiting for it.
     static readonly TimeSpan UnavailableDelay = TimeSpan.FromSeconds(45);
-
-    readonly CoreWebView2Environment env;
+    static readonly TimeSpan InteractiveSignInTimeout = TimeSpan.FromMinutes(3);
+    readonly Func<IOwaSignInBrowser> createBrowser;
     readonly string owaUrl;
-    readonly Form form;
-    readonly WebView2 view;
+    readonly TimeSpan promptDelay, unavailableDelay;
     readonly Dictionary<string, (string Token, DateTimeOffset Expires)> tokens = [];
-    readonly Dictionary<string, TaskCompletionSource<string>> pending = [];
-    bool capturedSinceNavigate;
-    System.Windows.Forms.Timer? promptTimer, giveUpTimer;
+    Session? session;
+    bool disposed;
 
     public OwaTokenProvider(CoreWebView2Environment env, AppInfo app)
-    {
-        this.env = env;
-        owaUrl = app.OwaUrl;
-        form = new HiddenForm
-        {
-            Text = $"Sign in to Microsoft 365 - {app.Name}",
-            ShowInTaskbar = false,
-            StartPosition = FormStartPosition.Manual,
-            Location = new Point(-20000, -20000),
-            Size = new Size(900, 760),
-            Icon = AppIcon.Get(),
-        };
-        view = new WebView2 { Dock = DockStyle.Fill };
-        form.Controls.Add(view);
-        form.FormClosing += (_, e) =>
-        {
-            if (e.CloseReason != CloseReason.UserClosing) return;
-            e.Cancel = true;
-            HideForm();
-            // The user gave up on signing in: fail the waits so the UI can offer "Try again".
-            FailPending("Sign-in was cancelled.");
-        };
-    }
+        : this(() => new OwaSignInBrowser(env, app), app.OwaUrl, SignInPromptDelay, UnavailableDelay) { }
 
-    public async Task InitAsync()
+    internal OwaTokenProvider(Func<IOwaSignInBrowser> createBrowser, string owaUrl, TimeSpan promptDelay, TimeSpan unavailableDelay)
     {
-        form.Show();
-        await view.EnsureCoreWebView2Async(env);
-        var cw = view.CoreWebView2;
-        foreach (var filter in new[] { "*/owa/service.svc*", "*/api/v2.0/*", "*/search/api/*", "https://graph.microsoft.com/*", "https://presence.teams.microsoft.com/*" })
-            cw.AddWebResourceRequestedFilter(filter, CoreWebView2WebResourceContext.All, CoreWebView2WebResourceRequestSourceKinds.All);
-        cw.WebResourceRequested += OnRequest;
-        cw.NewWindowRequested += (_, e) => e.Handled = true;
+        this.createBrowser = createBrowser;
+        this.owaUrl = owaUrl;
+        this.promptDelay = promptDelay;
+        this.unavailableDelay = unavailableDelay;
     }
 
     public string Host { get; private set; } = "https://outlook.office.com";
@@ -79,87 +50,118 @@ public sealed class OwaTokenProvider : ITokenProvider, IDisposable
 
     public Task<string> GetTokenAsync(string resource = TokenResource.Outlook)
     {
+        ObjectDisposedException.ThrowIf(disposed, this);
         if (tokens.TryGetValue(resource, out var t) && DateTimeOffset.UtcNow < t.Expires - TimeSpan.FromMinutes(5))
             return Task.FromResult(t.Token);
-        if (pending.TryGetValue(resource, out var waiting)) return waiting.Task;
+        if (session is { } current) return GetPending(current, resource);
+        return StartSession(resource, clearAccount: false, interactive: false);
+    }
+
+    static Task<string> GetPending(Session current, string resource)
+    {
+        if (current.Pending.TryGetValue(resource, out var waiting)) return waiting.Task;
         var tcs = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
-        pending[resource] = tcs;
-        if (pending.Count == 1) Load();
+        current.Pending[resource] = tcs;
         return tcs.Task;
     }
 
-    void Load()
+    Task<string> StartSession(string resource, bool clearAccount, bool interactive)
     {
-        capturedSinceNavigate = false;
-        view.CoreWebView2.Navigate(owaUrl);
-        promptTimer?.Dispose();
-        promptTimer = new System.Windows.Forms.Timer { Interval = (int)SignInPromptDelay.TotalMilliseconds };
-        promptTimer.Tick += (_, _) => { promptTimer!.Stop(); if (pending.Count > 0 && !capturedSinceNavigate) ShowForSignIn(); };
-        promptTimer.Start();
-        giveUpTimer?.Dispose();
-        giveUpTimer = new System.Windows.Forms.Timer { Interval = (int)UnavailableDelay.TotalMilliseconds };
-        giveUpTimer.Tick += (_, _) =>
+        var current = new Session(createBrowser(), unavailableDelay);
+        session = current;
+        var task = GetPending(current, resource);
+        current.Browser.TokenReceived += (uri, auth) => OnTokenReceived(current, uri, auth);
+        current.Browser.Cancelled += () => FailSession(current, new InvalidOperationException("Sign-in was cancelled."));
+        _ = RunSessionAsync(current, clearAccount, interactive);
+        return task;
+    }
+
+    async Task RunSessionAsync(Session current, bool clearAccount, bool interactive)
+    {
+        try
         {
-            giveUpTimer!.Stop();
-            if (capturedSinceNavigate) { FailPending("That service isn't available for this account."); Unload(); }
-        };
-        giveUpTimer.Start();
+            if (clearAccount)
+                await current.Browser.ClearAccountAsync().WaitAsync(current.Timeout.Token);
+            await current.Browser.NavigateAsync(owaUrl).WaitAsync(current.Timeout.Token);
+            if (interactive) ShowForSignIn(current);
+            var prompt = Task.Delay(promptDelay, current.Timeout.Token);
+            if (await Task.WhenAny(current.Completed.Task, prompt) == prompt)
+            {
+                await prompt;
+                if (!current.Captured && !current.Interactive) ShowForSignIn(current);
+            }
+            await current.Completed.Task.WaitAsync(current.Timeout.Token);
+        }
+        catch (OperationCanceledException) when (current.Timeout.IsCancellationRequested)
+        {
+            FailSession(current, new TimeoutException(current.Captured
+                ? "That service isn't available for this account. Try signing in again."
+                : "Sign-in timed out. Try again, or choose Sign in from the tray menu."));
+        }
+        catch (Exception ex)
+        {
+            FailSession(current, new InvalidOperationException("Couldn't sign in to Microsoft 365. " + ex.Message, ex));
+        }
+        finally
+        {
+            // Resume outside WebResourceRequested before closing its controller.
+            await Task.Yield();
+            current.Timeout.Cancel();
+            current.Browser.Dispose();
+            current.Timeout.Dispose();
+        }
     }
 
-    public void ShowForSignIn()
+    void ShowForSignIn(Session current)
     {
-        var wa = Screen.PrimaryScreen!.WorkingArea;
-        form.Location = new Point(wa.Left + (wa.Width - form.Width) / 2, wa.Top + (wa.Height - form.Height) / 2);
-        form.FormBorderStyle = FormBorderStyle.Sizable;
-        form.Show();
-        form.Activate();
-        if (pending.Count == 0) GetTokenAsync();
+        if (session != current) return;
+        current.Interactive = true;
+        current.Timeout.CancelAfter(InteractiveSignInTimeout);
+        current.Browser.ShowForSignIn();
     }
 
-    void HideForm() => form.Location = new Point(-20000, -20000);
-
-    // Free OWA's memory; we'll load it again when a token is near expiry.
-    void Unload()
+    public Task SignInAsync()
     {
-        promptTimer?.Stop();
-        giveUpTimer?.Stop();
-        HideForm();
-        form.BeginInvoke(() => view.CoreWebView2.Navigate("about:blank"));
+        Invalidate();
+        var task = GetTokenAsync();
+        if (session is { } current) ShowForSignIn(current);
+        return task;
     }
 
-    void FailPending(string message)
+    void FailSession(Session current, Exception error)
     {
-        var waits = pending.Values.ToList();
-        pending.Clear();
-        promptTimer?.Stop();
-        giveUpTimer?.Stop();
-        foreach (var w in waits) w.TrySetException(new InvalidOperationException(message));
+        if (session != current) return;
+        session = null;
+        foreach (var waiting in current.Pending.Values) waiting.TrySetException(error);
+        current.Pending.Clear();
+        current.Completed.TrySetResult();
+        current.Timeout.Cancel();
     }
 
-    public async Task SwitchAccountAsync()
+    public Task SwitchAccountAsync()
     {
-        view.CoreWebView2.CookieManager.DeleteAllCookies();
-        await view.CoreWebView2.Profile.ClearBrowsingDataAsync();
+        ObjectDisposedException.ThrowIf(disposed, this);
+        if (session is { } current)
+            FailSession(current, new InvalidOperationException("The account is changing. Please refresh your calendar or people."));
         tokens.Clear();
-        ShowForSignIn();
+        Host = "https://outlook.office.com";
+        return StartSession(TokenResource.Outlook, clearAccount: true, interactive: true);
     }
 
-    void OnRequest(object? sender, CoreWebView2WebResourceRequestedEventArgs e)
+    void OnTokenReceived(Session current, Uri uri, string auth)
     {
-        var headers = e.Request.Headers;
-        if (!headers.Contains("Authorization")) return;
-        var auth = headers.GetHeader("Authorization");
-        if (string.IsNullOrWhiteSpace(auth)) return;
-        if (!auth.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase)) auth = "Bearer " + auth;
-
-        var uri = new Uri(e.Request.Uri);
+        if (session != current) return;
         var resource = ResourceFor(uri);
         tokens[resource] = (auth, ReadExpiry(auth) ?? DateTimeOffset.UtcNow.AddMinutes(45));
         if (resource == TokenResource.Outlook) Host = uri.GetLeftPart(UriPartial.Authority);
-        capturedSinceNavigate = true;
-        if (pending.Remove(resource, out var waiting))
+        current.Captured = true;
+        if (current.Pending.Remove(resource, out var waiting))
         {
-            if (pending.Count == 0) Unload();
+            if (current.Pending.Count == 0)
+            {
+                session = null;
+                current.Completed.TrySetResult();
+            }
             waiting.TrySetResult(auth);
         }
     }
@@ -185,13 +187,21 @@ public sealed class OwaTokenProvider : ITokenProvider, IDisposable
         catch { return null; }
     }
 
-    public void Dispose() { promptTimer?.Dispose(); giveUpTimer?.Dispose(); form.Dispose(); }
-
-    sealed class HiddenForm : Form
+    public void Dispose()
     {
-        protected override CreateParams CreateParams
-        {
-            get { var cp = base.CreateParams; cp.ExStyle |= 0x80; return cp; } // WS_EX_TOOLWINDOW: keep out of Alt+Tab
-        }
+        if (disposed) return;
+        disposed = true;
+        tokens.Clear();
+        if (session is { } current) FailSession(current, new ObjectDisposedException(nameof(OwaTokenProvider)));
+    }
+
+    sealed class Session(IOwaSignInBrowser browser, TimeSpan timeout)
+    {
+        public IOwaSignInBrowser Browser { get; } = browser;
+        public CancellationTokenSource Timeout { get; } = new(timeout);
+        public TaskCompletionSource Completed { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public Dictionary<string, TaskCompletionSource<string>> Pending { get; } = [];
+        public bool Captured { get; set; }
+        public bool Interactive { get; set; }
     }
 }

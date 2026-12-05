@@ -8,9 +8,9 @@ They are unofficial, open-source, read-only stand-ins for the Microsoft 365 "Cal
 
 ## Screenshots
 
-Calendar, the People org chart, and a person's contact card. All screenshots use fictional demo data.
+The People org chart and a person's contact card. All screenshots use fictional demo data.
 
-<img src="docs/screenshot.png" alt="Open Calendar Companion showing a day of demo meetings" width="300"> <img src="docs/people-org.png" alt="Open People Companion showing a navigable org chart" width="300"> <img src="docs/people-profile.png" alt="Open People Companion showing a contact card with Teams, email, and meeting actions" width="300">
+<img src="docs/people-org.png" alt="Open People Companion showing a navigable org chart" width="300"> <img src="docs/people-profile.png" alt="Open People Companion showing a contact card with Teams, email, and meeting actions" width="300">
 
 ## Why this exists
 
@@ -31,19 +31,15 @@ Each app checks GitHub for a new version a few seconds after it starts, and asks
 - **Pin it to the taskbar.** Clicking its taskbar button opens the calendar right above that button; click again (or click away) to tuck it away. The tray icon and **Ctrl+Alt+C** work too, reopening on the last monitor used.
 - **Day view**: a color-coded timeline that uses your Outlook category colors. It shows a now line, overlapping meetings side by side, and tentative meetings hatched.
 - **Agenda view**: an upcoming list grouped by day.
-- **Show or hide all-day events** from the **...** menu. They're shown by default; hiding them also removes them from search and the week strip's busy-day dots.
-- **Week strip** with dots on busy days, a month picker, and Today, plus keyboard navigation (arrow keys, `t` for today, `Esc`). The **...** menu can start weeks on Monday and show ISO week numbers; the default is Sunday without numbers, and switching back to Sunday turns the numbers off.
+- **Week strip** with dots on busy days, a month picker, and Today, plus keyboard navigation (arrow keys, `t` for today, `Esc`).
 - **Join** buttons for Teams, Zoom, Webex, Google Meet, and other online-meeting links.
 - **Search** across subject, location, organizer, and body preview.
 - **Hover over an event** to see its full subject, time, location, and organizer.
 - **Right-click an event** to join it, copy the meeting link, open it in Outlook or Teams, or email the organizer.
-- **Dock as a sidebar** on the left or right edge, always visible or auto-hidden. Drag the inner edge to resize.
 - Follows the Windows light or dark theme. Options to start with Windows (quietly, in the background) and to switch accounts.
 - Closing its taskbar window, or **Exit** from the tray menu, quits the app.
 
 Read-only by design. Creating or editing events opens Outlook on the web by default. The **...** menu can switch this to Outlook Classic, which opens the matching appointment directly (if it can't find it, the event opens on the web instead), or to Teams when the Teams app is installed.
-
-**Keep open** in the **...** menu turns the popup into a normal window: it stays open when you click away, and you can drag it by its header to keep your calendar on a second monitor.
 
 ## People features
 
@@ -64,8 +60,10 @@ The org chart comes from Microsoft Graph using an access token obtained through 
 There's no app registration and no admin consent. It uses the same sign-in you already have in your browser:
 
 1. A hidden WebView2 window loads Outlook on the web (`outlook.office.com`). Windows single sign-on (your work account on this PC) usually signs you in silently. If it can't, the sign-in window appears once.
-2. The app reads the access token that Outlook on the web sends with its own requests. The token is kept **in memory only**: it is never logged or written to disk, and it is refreshed as needed.
-3. That token is used to call the Outlook REST `calendarview` endpoint. Results are shown in a second WebView2 control that renders a small HTML/CSS/JS UI (`src/OpenCalendarCompanion/wwwroot`, embedded in the exe).
+2. The app reads the access token that Outlook on the web sends with its own requests. The token is kept **in memory only**: it is never logged or written to disk, and it is refreshed as needed. The authentication WebView is created on demand and disposed after acquisition, cancellation, or timeout, instead of keeping a blank browser running. Calendar has no idle WebView; browser processes briefly return for sign-in and token refresh. People still needs its separate UI WebView.
+3. That token is used to call the Outlook REST `calendarview` endpoint. Calendar displays the results in a native **WinUI 3** window, with Fluent controls, a native date picker and menus, keyboard navigation, system light/dark and high-contrast support, and an acrylic backdrop. Only authentication uses WebView2; the Calendar interface does not render HTML or JavaScript. People continues to use its existing HTML/CSS/JS interface in a second WebView2.
+
+Calendar's view and event-opening preferences are saved in `HKCU\Software\OpenCalendarCompanion`. Existing sign-in state is reused; browser-local UI preferences from the previous Calendar interface are not imported.
 
 The WebView2 profile (cookies, sign-in state) is stored in `%LOCALAPPDATA%\OpenCalendarCompanion` (or `%LOCALAPPDATA%\OpenPeopleCompanion`). **Sign in...** in the tray menu brings the sign-in window back. **Switch account** clears the profile and signs in again.
 
@@ -78,9 +76,9 @@ The WebView2 profile (cookies, sign-in state) is stored in `%LOCALAPPDATA%\OpenC
 
 ## Requirements
 
-- Windows 10 or 11
+- Windows 10 version 2004 (build 19041) or later, or Windows 11
 - [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/) (preinstalled on Windows 11)
-- [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0) to build (release builds are self-contained, so running them needs no .NET)
+- [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0) to build (release builds include .NET and the Windows App SDK, so running them needs no separate runtime install)
 
 ## Build and run
 
@@ -89,8 +87,7 @@ dotnet run --project src\OpenCalendarCompanion
 dotnet run --project src\OpenPeopleCompanion
 ```
 
-Shared code (tray, taskbar popup, sign-in, updates) lives in `src\Companion.Core`. Run the regression tests with `dotnet test OpenCalendarCompanion.slnx`.
-Run the calendar UI tests with `node --test tests\calendar-tooltip.test.cjs tests\calendar-week-numbers.test.cjs tests\calendar-ui.test.js` using [Node.js 22 or later](https://nodejs.org/). No npm packages are needed; Node.js is only required for these tests, not to build or run the apps.
+Shared code (tray, popup contract, sign-in, updates) lives in `src\Companion.Core`. Calendar owns its WinUI window and native taskbar integration; People retains the shared WebView popup. Run the regression tests with `dotnet test OpenCalendarCompanion.slnx`.
 
 The popup opens when the app starts. Pass `--background` to start with only the tray icon (that's what **Start with Windows** uses). Starting the app again opens the popup of the running instance.
 
@@ -108,10 +105,19 @@ Signing runs only when `AZURE_CLIENT_ID`, `AZURE_CLIENT_SECRET`, `AZURE_TENANT_I
 
 ### Developing the UI
 
-The UI is plain HTML, CSS, and JavaScript with no build step. Open it in any browser with built-in demo data:
+Calendar uses XAML and C# in `src\OpenCalendarCompanion\CalendarWindow.xaml` and its code-behind files. `CalendarLayout.cs` contains the testable appointment layout and filtering logic. The WinUI and Windows SDK build tools are restored through NuGet; Visual Studio is not required for command-line builds.
+
+Run an isolated native Calendar preview with fictional appointments (no Microsoft 365 data requests):
+
+```powershell
+dotnet run --project src\OpenCalendarCompanion -- --demo
+```
+
+The preview uses a separate single-instance ID, WebView profile, and preference key, and disables updates. It can run alongside the regular Calendar.
+
+People's UI remains plain HTML, CSS, and JavaScript with no build step. Open it in a browser with built-in demo data:
 
 ```
-src/OpenCalendarCompanion/wwwroot/index.html?demo&hour=8
 src/OpenPeopleCompanion/wwwroot/index.html?demo
 ```
 
@@ -119,7 +125,7 @@ Environment variables for debugging:
 
 | Variable | Effect |
 |---|---|
-| `OCC_DEVTOOLS=1` | Enables WebView2 DevTools (F12) in the popup |
+| `OCC_DEVTOOLS=1` | Enables WebView2 DevTools (F12) in the People popup |
 | `OCC_PIN=1` | Keeps the popup open when it loses focus, and skips the automatic update check |
 
 ## License

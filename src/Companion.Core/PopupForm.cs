@@ -10,7 +10,7 @@ namespace Companion;
 // The borderless popup, like the original companion apps. It lives on the taskbar:
 // "hidden" means minimized, so its taskbar button (pinnable) is always there. Clicking the
 // button restores it right above the button; clicking it again or clicking away minimizes it.
-public sealed partial class PopupForm : Form
+public sealed partial class PopupForm : Form, ICompanionPopup, IDockablePopup
 {
     const int HotkeyId = 1;
     const int WM_SYSCOMMAND = 0x0112, SC_MINIMIZE = 0xF020, SC_RESTORE = 0xF120;
@@ -21,6 +21,8 @@ public sealed partial class PopupForm : Form
     readonly PopupScreenPreference screenPreference = new();
     DateTime lastHidden;
     bool restoring;
+
+    public event EventHandler? PopupClosed;
 
     // Handles the app's own web messages (anything the shared host doesn't): (type, message).
     public Func<string, JsonElement, Task>? AppMessage;
@@ -278,6 +280,7 @@ public sealed partial class PopupForm : Form
     {
         UnregisterHotKey(Handle, HotkeyId);
         base.OnFormClosed(e);
+        PopupClosed?.Invoke(this, EventArgs.Empty);
     }
 
     [DllImport("user32.dll")] static extern bool RegisterHotKey(IntPtr hWnd, int id, uint modifiers, uint vk);
@@ -287,12 +290,13 @@ public sealed partial class PopupForm : Form
     [DllImport("user32.dll")] static extern IntPtr SendMessage(IntPtr hWnd, int msg, int wParam, int lParam);
 }
 
-internal sealed class PopupScreenPreference
+// Which monitor the popup opens on: where the user clicked on a taskbar, otherwise the last one used.
+public sealed class PopupScreenPreference
 {
     Point? lastScreenPoint;
 
-    internal Point? LauncherAnchor(Point cursor, bool onTaskbar = false) =>
+    public Point? LauncherAnchor(Point cursor, bool onTaskbar = false) =>
         onTaskbar || lastScreenPoint is null ? cursor : null;
-    internal Point Select(Point? anchor, Point cursor) => anchor ?? lastScreenPoint ?? cursor;
-    internal void Remember(Point screenPoint) => lastScreenPoint = screenPoint;
+    public Point Select(Point? anchor, Point cursor) => anchor ?? lastScreenPoint ?? cursor;
+    public void Remember(Point screenPoint) => lastScreenPoint = screenPoint;
 }

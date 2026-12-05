@@ -1,79 +1,61 @@
-using System.Reflection;
 using System.Runtime.InteropServices;
-using System.Text.Json;
 using Companion;
 using Microsoft.Win32;
 
 namespace OpenCalendarCompanion;
 
+// Where events open: Outlook on the web (the default), Outlook Classic, or Teams when it's installed.
+internal static class EventOpener
+{
+    public const string Web = "web", Classic = "classic", Teams = "teams";
+
+    public static bool IsValid(string? value) => value is Web or Classic or Teams;
+}
+
 static class Program
 {
+    const string NewEventUrl = "https://outlook.office.com/calendar/deeplink/compose";
+
     [STAThread]
     static void Main()
     {
-        var app = new AppInfo("OpenCalendarCompanion", "Open Calendar Companion", "Open calendar",
-            "https://outlook.office.com/calendar/view/day", Keys.C, Assembly.GetExecutingAssembly());
-        CompanionApp.Run(app, (popup, tokens) =>
-        {
-            var source = new OutlookRestSource(tokens);
-            popup.AppMessage = async (type, m) =>
-            {
-                switch (type)
-                {
-                    case "load":
-                        var id = m.GetProperty("id").GetInt32();
-                        try
-                        {
-                            var data = await source.GetAsync(DateTime.Parse(PopupForm.Str(m, "start")), DateTime.Parse(PopupForm.Str(m, "end")));
-                            popup.Post(new { type = "data", id, data.Events, data.Categories });
-                        }
-                        catch (Exception ex)
-                        {
-                            popup.Post(new { type = "error", id, message = ex.Message });
-                        }
-                        break;
-                    case "openEvent": OpenEvent(app, m); break;
-                    case "newEvent": NewEvent(PopupForm.Str(m, "opener")); break;
-                    case "getTeamsAvailable": popup.Post(new { type = "teamsAvailable", available = TeamsAvailable() }); break;
-                }
-            };
-        });
+        WinRT.ComWrappersSupport.InitializeComWrappers();
+        Microsoft.UI.Xaml.Application.Start(_ => new CalendarApplication());
     }
 
-    const string NewEventUrl = "https://outlook.office.com/calendar/deeplink/compose";
-
-    static void OpenEvent(AppInfo app, JsonElement m)
+    // Returns a message to show when the event couldn't be opened anywhere.
+    internal static string? OpenEvent(CalendarEvent item, string opener)
     {
-        var webLink = PopupForm.Str(m, "webLink");
-        switch (PopupForm.Str(m, "opener"))
+        switch (opener)
         {
-            case "classic":
+            case EventOpener.Classic:
                 try
                 {
-                    OutlookClassic.Open(PopupForm.Str(m, "subject"), PopupForm.Str(m, "start"),
-                        PopupForm.Str(m, "end"), m.GetProperty("isAllDay").GetBoolean());
-                    return;
+                    OutlookClassic.Open(item.Subject, item.Start, item.End, item.IsAllDay);
+                    return null;
                 }
                 catch (Exception ex) when (ex is COMException or InvalidOperationException or ArgumentException or FormatException)
                 {
-                    if (string.IsNullOrEmpty(webLink)) { MessageBox.Show(ex.Message, app.Name, MessageBoxButtons.OK, MessageBoxIcon.Error); return; }
+                    if (string.IsNullOrEmpty(item.WebLink)) return ex.Message;
                 }
                 break;
-            case "teams" when OutlookRestSource.TeamsLink(PopupForm.Str(m, "id")) is { } teams && TeamsAvailable():
+            case EventOpener.Teams when OutlookRestSource.TeamsLink(item.Id) is { } teams && TeamsAvailable():
                 PopupForm.OpenUrl(teams);
-                return;
+                return null;
         }
-        if (!string.IsNullOrEmpty(webLink)) PopupForm.OpenUrl(webLink);
+        if (string.IsNullOrEmpty(item.WebLink)) return "This event doesn't have a link to open.";
+        PopupForm.OpenUrl(item.WebLink);
+        return null;
     }
 
-    static void NewEvent(string opener)
+    internal static void NewEvent(string opener)
     {
-        if (opener == "classic")
+        if (opener == EventOpener.Classic)
         {
             try { OutlookClassic.NewEvent(); return; }
             catch (Exception ex) when (ex is COMException or InvalidOperationException) { }
         }
-        else if (opener == "teams" && TeamsAvailable())
+        else if (opener == EventOpener.Teams && TeamsAvailable())
         {
             PopupForm.OpenUrl("msteams://teams.microsoft.com/l/meeting/new");
             return;
@@ -81,7 +63,7 @@ static class Program
         PopupForm.OpenUrl(NewEventUrl);
     }
 
-    static bool TeamsAvailable()
+    internal static bool TeamsAvailable()
     {
         using var key = Registry.ClassesRoot.OpenSubKey("msteams");
         return key != null;

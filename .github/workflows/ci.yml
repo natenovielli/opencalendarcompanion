@@ -42,6 +42,3 @@ jobs:
 
     - name: Test
       run: dotnet test OpenCalendarCompanion.slnx --configuration Release --no-build
-
-    - name: Test calendar UI
-      run: node --test tests\calendar-tooltip.test.cjs tests\calendar-week-numbers.test.cjs tests\calendar-ui.test.js

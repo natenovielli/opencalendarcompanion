@@ -12,7 +12,7 @@ static class Updater
     static bool busy;
 
     internal static UpdatumManager CreateManager(AppInfo app, Architecture architecture) =>
-        new("shanselman", "opencalendarcompanion", app.Resources.GetName().Version)
+        new(AppInfo.ReleaseOwner, AppInfo.ReleaseRepository, app.Resources.GetName().Version)
         {
             FetchOnlyLatestRelease = true,
             AssetRegexPattern = architecture switch
@@ -36,7 +36,8 @@ static class Updater
     public static async Task CheckAsync(AppInfo app, bool interactive)
     {
         // OCC_PIN marks a local debug session; don't nag it with release updates.
-        if (busy || (!interactive && Environment.GetEnvironmentVariable("OCC_PIN") == "1")) return;
+        if (busy || app.IsDemo ||
+            (!interactive && Environment.GetEnvironmentVariable("OCC_PIN") == "1")) return;
         busy = true;
         var installing = false;
         try
@@ -46,18 +47,18 @@ static class Updater
             var available = await manager.CheckForUpdatesAsync();
             if (!available)
             {
-                if (interactive) Prompt("You're on the latest version.", app.Name);
+                if (interactive) await ShowAsync("You're on the latest version.", app.Name);
                 return;
             }
             if (manager.LatestRelease == null || manager.GetCompatibleReleaseAsset(manager.LatestRelease) == null)
             {
-                if (interactive) Prompt("No compatible OpenCompanion update is available for this PC.", app.Name);
+                if (interactive) await ShowAsync("No compatible OpenCompanion update is available for this PC.", app.Name);
                 return;
             }
             var tag = manager.LatestRelease?.TagName ?? "a new version";
             var notes = manager.GetChangelog(true) ?? "";
             if (notes.Length > 800) notes = notes[..800] + "…";
-            var answer = Prompt($"{app.Name} {tag} is available.\n\n{notes}\n\nUpdate and restart now?",
+            var answer = await ShowAsync($"{app.Name} {tag} is available.\n\n{notes}\n\nUpdate and restart now?",
                 "Update available", MessageBoxButtons.YesNo, MessageBoxIcon.Information);
             if (answer != DialogResult.Yes) return;
             installing = true;
@@ -74,9 +75,25 @@ static class Updater
         catch (Exception ex)
         {
             System.Diagnostics.Debug.WriteLine($"Update failed: {ex}");
-            if (interactive || installing) Prompt("Couldn't update:\n" + ex.Message, app.Name);
+            if (interactive || installing) await ShowAsync("Couldn't update:\n" + ex.Message, app.Name);
         }
         finally { busy = false; }
+    }
+
+    // A modal loop on the UI thread stalls the WinUI dispatcher (calendar loading, timers), so prompts
+    // run on their own STA thread.
+    static Task<DialogResult> ShowAsync(string text, string caption,
+        MessageBoxButtons buttons = MessageBoxButtons.OK, MessageBoxIcon icon = MessageBoxIcon.None)
+    {
+        var result = new TaskCompletionSource<DialogResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var thread = new Thread(() =>
+        {
+            try { result.SetResult(Prompt(text, caption, buttons, icon)); }
+            catch (Exception ex) { result.SetException(ex); }
+        }) { IsBackground = true, Name = "Update prompt" };
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        return result.Task;
     }
 
     // An ownerless MessageBox can open on another monitor, behind the TopMost popup, with no taskbar

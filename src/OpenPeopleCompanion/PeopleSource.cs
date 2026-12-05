@@ -282,7 +282,7 @@ sealed class PeopleSource(ITokenProvider tokens, HttpClient? client = null)
     {
         for (var attempt = 0; ; attempt++)
         {
-            var token = await tokens.GetTokenAsync(resource);
+            var token = await tokens.GetTokenAsync(resource).WaitAsync(ct);
             using var req = new HttpRequestMessage(method, url);
             var parts = token.Split(' ', 2);
             req.Headers.Authorization = new AuthenticationHeaderValue(parts[0], parts[1]);

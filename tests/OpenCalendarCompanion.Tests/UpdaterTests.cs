@@ -30,6 +30,8 @@ public class UpdaterTests
 
         Assert.Equal(expected, manager.AssetRegex!.IsMatch(asset));
         Assert.Equal(app.Resources.GetName().Version, manager.CurrentVersion);
+        Assert.Equal(AppInfo.ReleaseOwner, manager.Owner);
+        Assert.Equal(AppInfo.ReleaseRepository, manager.Repository);
     }
 
     [Theory]

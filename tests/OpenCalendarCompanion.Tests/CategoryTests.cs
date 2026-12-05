@@ -22,6 +22,29 @@ public class CategoryTests
         Assert.Equal("Preset1", second.Categories["Work"]);
     }
 
+    [Fact]
+    public async Task CancellationInterruptsTokenAcquisition()
+    {
+        var tokens = new WaitingTokenProvider();
+        using var client = new HttpClient(new FakeOutlookHandler());
+        var source = new OutlookRestSource(tokens, client);
+        using var cancellation = new CancellationTokenSource();
+
+        var loading = source.GetAsync(DateTime.Today, DateTime.Today.AddDays(1), cancellation.Token);
+        await tokens.Requested.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        cancellation.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => loading.WaitAsync(TimeSpan.FromSeconds(5)));
+    }
+
+    sealed class WaitingTokenProvider : ITokenProvider
+    {
+        readonly TaskCompletionSource<string> token = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource Requested { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public string Host => "https://outlook.example";
+        public Task<string> GetTokenAsync(string resource = TokenResource.Outlook) { Requested.TrySetResult(); return token.Task; }
+        public void Invalidate(string resource = TokenResource.Outlook) { }
+    }
+
     sealed class FakeTokenProvider : ITokenProvider
     {
         public string Account { get; set; } = "first";

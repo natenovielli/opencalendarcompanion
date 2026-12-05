@@ -54,7 +54,7 @@ sealed partial class OutlookRestSource(ITokenProvider tokens, HttpClient? client
     {
         for (var attempt = 0; ; attempt++)
         {
-            var token = await tokens.GetTokenAsync();
+            var token = await tokens.GetTokenAsync().WaitAsync(ct);
             using var req = new HttpRequestMessage(HttpMethod.Get, url);
             var parts = token.Split(' ', 2);
             req.Headers.Authorization = new AuthenticationHeaderValue(parts[0], parts[1]);
